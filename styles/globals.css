@@ -1,12 +1,42 @@
+@import '@fontsource-variable/onest';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-
-input{
-    @apply border-2 border-gray-300 rounded-md px-1 w-full;
-    @apply mb-2;
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-ground text-ink antialiased;
+  }
+  :focus-visible {
+    @apply outline-none ring-2 ring-cobalt-500 ring-offset-2;
+  }
 }
-input:focus{
-    @apply border-blue-900;
+
+@layer components {
+  /* 16px text on phones: iOS zooms the page when a smaller field is focused. */
+  .field {
+    @apply block w-full min-h-[44px] rounded-md border border-slate-400 bg-white px-3 py-2 text-base text-ink placeholder:text-slate-500 sm:text-sm;
+  }
+  .field:focus-visible {
+    @apply border-cobalt-500 ring-offset-0;
+  }
+  .field[aria-invalid='true'] {
+    @apply border-red-600 bg-red-50;
+  }
+  .panel {
+    @apply rounded-lg bg-white p-4 sm:p-6;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

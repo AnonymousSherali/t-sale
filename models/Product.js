@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { isHttpUrl } from '@/lib/images';
 
 const ProductSchema = new mongoose.Schema(
   {
@@ -26,11 +27,16 @@ const ProductSchema = new mongoose.Schema(
     images: {
       type: [String],
       default: [],
+      validate: {
+        validator: (urls) => urls.length <= 20 && urls.every(isHttpUrl),
+        message: "Rasmlar http(s) manzil bo'lishi va 20 tadan oshmasligi kerak",
+      },
     },
     stock: {
       type: Number,
       default: 0,
       min: [0, 'Miqdor 0 dan kichik bo\'lmasligi kerak'],
+      validate: { validator: Number.isInteger, message: "Miqdor butun son bo'lishi kerak" },
     },
     sku: {
       type: String,
@@ -51,6 +57,10 @@ const ProductSchema = new mongoose.Schema(
     timestamps: true, // Automatically adds createdAt and updatedAt
   }
 );
+
+// Default list order, and the category filter within it.
+ProductSchema.index({ createdAt: -1 });
+ProductSchema.index({ category: 1, createdAt: -1 });
 
 // Prevent model recompilation in development
 export default mongoose.models.Product || mongoose.model('Product', ProductSchema);

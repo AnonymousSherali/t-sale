@@ -1,16 +1,31 @@
 /** @type {import('tailwindcss').Config} */
 module.exports = {
   content: [
-    "./app/**/*.{js,ts,jsx,tsx,mdx}",
-    "./pages/**/*.{js,ts,jsx,tsx,mdx}",
-    "./components/**/*.{js,ts,jsx,tsx,mdx}",
- 
-    // Or if using `src` directory:
-    "./src/**/*.{js,ts,jsx,tsx,mdx}",
+    './pages/**/*.js',
+    './components/**/*.js',
+    './lib/**/*.js',
   ],
   theme: {
-    extend: {},
+    extend: {
+      fontFamily: {
+        sans: ['"Onest Variable"', 'system-ui', 'sans-serif'],
+      },
+      colors: {
+        // Cobalt and turquoise from Rishtan glazed ceramics.
+        cobalt: {
+          50: '#eef3fc',
+          100: '#d9e4f8',
+          200: '#b4c8ef',
+          500: '#3560bd',
+          600: '#254b9e',
+          700: '#1b3b82',
+          800: '#152e68',
+          900: '#10244f',
+        },
+        ink: '#17233b',
+        ground: '#edf1f6',
+      },
+    },
   },
   plugins: [],
 }
-

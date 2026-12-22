@@ -26,25 +26,29 @@ const OrderSchema = new mongoose.Schema(
   {
     orderNumber: {
       type: String,
+      required: true,
       unique: true,
-      index: true,
     },
     customerName: {
       type: String,
+      maxlength: 200,
       required: [true, 'Mijoz ismi kiritilishi shart'],
       trim: true,
     },
     customerEmail: {
       type: String,
+      maxlength: 200,
       trim: true,
     },
     customerPhone: {
       type: String,
+      maxlength: 50,
       required: [true, 'Telefon raqami kiritilishi shart'],
       trim: true,
     },
     customerAddress: {
       type: String,
+      maxlength: 500,
       required: [true, 'Manzil kiritilishi shart'],
       trim: true,
     },
@@ -70,6 +74,7 @@ const OrderSchema = new mongoose.Schema(
     },
     notes: {
       type: String,
+      maxlength: 2000,
       trim: true,
     },
   },
@@ -78,24 +83,8 @@ const OrderSchema = new mongoose.Schema(
   }
 );
 
-// Auto-generate order number.
-// Runs on `validate` (not `save`) because Mongoose validates BEFORE pre('save'),
-// so a number assigned in pre('save') would arrive too late for the schema.
-// Derived from the highest existing number rather than a document count, so
-// deleting an order never causes the next one to reuse its number.
-// Mongoose 9 hooks are promise-based — they no longer receive a `next` callback.
-OrderSchema.pre('validate', async function () {
-  if (!this.isNew || this.orderNumber) return;
-
-  const last = await mongoose
-    .model('Order')
-    .findOne({ orderNumber: { $regex: /^ORD-\d+$/ } })
-    .sort({ orderNumber: -1 })
-    .select('orderNumber')
-    .lean();
-
-  const lastNumber = last ? parseInt(last.orderNumber.replace('ORD-', ''), 10) : 0;
-  this.orderNumber = `ORD-${String(lastNumber + 1).padStart(6, '0')}`;
-});
+// The orders list sorts by date, optionally within one status.
+OrderSchema.index({ createdAt: -1 });
+OrderSchema.index({ status: 1, createdAt: -1 });
 
 export default mongoose.models.Order || mongoose.model('Order', OrderSchema);

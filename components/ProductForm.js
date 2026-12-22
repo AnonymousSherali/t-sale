@@ -1,195 +1,124 @@
-import { useState } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
-import axios from 'axios';
+import { useState } from 'react';
 import toast from 'react-hot-toast';
+import { Button, ButtonLink, ErrorMessage, Field, Skeleton } from '@/components/ui';
+import { api } from '@/lib/api';
 import { categories } from '@/lib/categories';
-import ImageUpload from './ImageUpload';
+import { changedFields } from '@/lib/changedFields';
 import useShopSettings from '@/lib/useShopSettings';
 
-export default function ProductForm({
-  _id,
-  title: existingTitle,
-  description: existingDescription,
-  price: existingPrice,
-  category: existingCategory,
-  images: existingImages,
-  stock: existingStock,
-  sku: existingSku,
-}) {
-  // `?? ''` rather than `|| ''` so a legitimate 0 price isn't blanked out.
-  const [title, setTitle] = useState(existingTitle || '');
-  const [description, setDescription] = useState(existingDescription || '');
-  const [price, setPrice] = useState(existingPrice ?? '');
-  const [category, setCategory] = useState(existingCategory || '');
-  const [images, setImages] = useState(existingImages || []);
-  const [stock, setStock] = useState(existingStock ?? 0);
-  const [sku, setSku] = useState(existingSku || '');
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState('');
+const ImageUpload = dynamic(() => import('@/components/ImageUpload'), {
+  ssr: false,
+  loading: () => <Skeleton rows={1} className="h-32" />,
+});
+
+function toValues(product) {
+  return {
+    title: product?.title || '',
+    description: product?.description || '',
+    price: product?.price ?? '',
+    category: product?.category || 'Boshqa',
+    images: product?.images || [],
+    stock: product?.stock ?? 0,
+    sku: product?.sku || '',
+  };
+}
+
+export default function ProductForm({ product }) {
   const router = useRouter();
   const { currency } = useShopSettings();
+  const [initial] = useState(() => toValues(product));
+  const [values, setValues] = useState(initial);
+  const [isUploading, setIsUploading] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState('');
 
-  async function saveProduct(e) {
+  const bind = (name) => ({
+    name,
+    value: values[name],
+    onChange: (e) => setValues((current) => ({ ...current, [name]: e.target.value })),
+    className: 'field',
+  });
+
+  // Imported products can have a category outside the standard list.
+  const options = categories.includes(values.category) ? categories : [values.category, ...categories];
+
+  async function save(e) {
     e.preventDefault();
-
-    const numericPrice = Number(price);
-    const numericStock = Number(stock);
-
-    if (!Number.isFinite(numericPrice) || numericPrice < 0) {
-      return setError("Narx 0 yoki undan katta son bo'lishi kerak");
-    }
-    if (!Number.isFinite(numericStock) || numericStock < 0) {
-      return setError("Miqdor 0 yoki undan katta son bo'lishi kerak");
-    }
-
-    setIsLoading(true);
-    setError('');
-
-    const data = {
-      title: title.trim(),
-      description: description.trim(),
-      price: numericPrice,
-      category,
-      images,
-      stock: numericStock,
-      sku: sku.trim(),
+    const body = {
+      ...values,
+      title: values.title.trim(),
+      description: values.description.trim(),
+      sku: values.sku.trim(),
+      price: Number(values.price),
+      stock: Number(values.stock),
     };
-    const loadingToast = toast.loading(_id ? "Yangilanmoqda..." : "Saqlanmoqda...");
 
+    setIsSaving(true);
+    setError('');
     try {
-      if (_id) {
-        await axios.put(`/api/products/${_id}`, data);
-        toast.success("Mahsulot muvaffaqiyatli yangilandi!", { id: loadingToast });
+      if (product) {
+        // Only what was edited. Sending every field would also write back the
+        // stock from when the page was opened, undoing orders placed since.
+        const changes = changedFields(initial, body);
+        if (Object.keys(changes).length > 0) {
+          await api(`/api/products/${product._id}`, { method: 'PUT', body: changes });
+        }
+        toast.success('Mahsulot saqlandi');
       } else {
-        await axios.post('/api/products', data);
-        toast.success("Mahsulot muvaffaqiyatli qo'shildi!", { id: loadingToast });
+        await api('/api/products', { method: 'POST', body });
+        toast.success("Mahsulot qo'shildi");
       }
       await router.push('/products');
-    } catch (error) {
-      const errorMsg = error.response?.data?.error || 'Xatolik yuz berdi. Iltimos qaytadan urinib ko\'ring.';
-      toast.error(errorMsg, { id: loadingToast });
-      setError(errorMsg);
-    } finally {
-      setIsLoading(false);
+    } catch (err) {
+      setError(err.message);
+      setIsSaving(false);
     }
   }
 
   return (
-    <form onSubmit={saveProduct}>
-      {error && (
-        <div className="mb-4 p-4 bg-red-100 text-red-700 rounded-lg">
-          {error}
-        </div>
-      )}
+    <form onSubmit={save} className="max-w-3xl space-y-4">
+      <div className="panel grid gap-4 sm:grid-cols-2">
+        <Field label="Nomi" required className="sm:col-span-2">
+          {(props) => <input {...props} {...bind('title')} maxLength={200} />}
+        </Field>
+        <Field label={`Narxi, ${currency}`} required>
+          {(props) => <input {...props} {...bind('price')} type="number" inputMode="decimal" min="0" step="0.01" />}
+        </Field>
+        <Field label="Ombordagi soni" required>
+          {(props) => <input {...props} {...bind('stock')} type="number" inputMode="numeric" min="0" step="1" />}
+        </Field>
+        <Field label="Kategoriya">
+          {(props) => (
+            <select {...props} {...bind('category')}>
+              {options.map((c) => <option key={c}>{c}</option>)}
+            </select>
+          )}
+        </Field>
+        <Field label="SKU" hint="Ichki kod. Har bir mahsulotda har xil bo'ladi.">
+          {(props) => <input {...props} {...bind('sku')} maxLength={100} />}
+        </Field>
+        <Field label="Tavsif" className="sm:col-span-2">
+          {(props) => <textarea {...props} {...bind('description')} rows={4} maxLength={2000} />}
+        </Field>
+      </div>
 
-      <div className="mb-4">
-        <label className="block text-gray-700 font-semibold mb-2">
-          Mahsulot nomi *
-        </label>
-        <input
-          type="text"
-          placeholder="Mahsulot nomi"
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          required
-          className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+      <div className="panel">
+        <h2 className="mb-3 font-bold">Rasmlar</h2>
+        <ImageUpload
+          images={values.images}
+          setImages={(update) => setValues((current) => ({ ...current, images: update(current.images) }))}
+          onBusyChange={setIsUploading}
         />
       </div>
 
-      <div className="mb-4">
-        <label className="block text-gray-700 font-semibold mb-2">
-          Kategoriya
-        </label>
-        <select
-          value={category}
-          onChange={(e) => setCategory(e.target.value)}
-          className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-        >
-          <option value="">Kategoriyani tanlang</option>
-          {categories.map((cat) => (
-            <option key={cat} value={cat}>
-              {cat}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <div className="mb-4">
-        <label className="block text-gray-700 font-semibold mb-2">
-          Tavsif
-        </label>
-        <textarea
-          placeholder="Mahsulot tavsifi"
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          rows="4"
-          className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-        />
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
-        <div>
-          <label className="block text-gray-700 font-semibold mb-2">
-            Narxi ({currency}) *
-          </label>
-          <input
-            type="number"
-            placeholder="0"
-            value={price}
-            onChange={(e) => setPrice(e.target.value)}
-            required
-            min="0"
-            step="0.01"
-            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-          />
-        </div>
-
-        <div>
-          <label className="block text-gray-700 font-semibold mb-2">
-            Miqdor
-          </label>
-          <input
-            type="number"
-            placeholder="0"
-            value={stock}
-            onChange={(e) => setStock(e.target.value)}
-            min="0"
-            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-          />
-        </div>
-
-        <div>
-          <label className="block text-gray-700 font-semibold mb-2">
-            SKU
-          </label>
-          <input
-            type="text"
-            placeholder="SKU"
-            value={sku}
-            onChange={(e) => setSku(e.target.value)}
-            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-          />
-        </div>
-      </div>
-
-      <ImageUpload images={images} setImages={setImages} />
-
-      <div className="flex gap-2">
-        <button
-          type="submit"
-          disabled={isLoading}
-          className="bg-blue-900 text-white px-6 py-2 rounded-lg hover:bg-blue-800 disabled:bg-gray-400 disabled:cursor-not-allowed transition-colors"
-        >
-          {isLoading ? 'Saqlanmoqda...' : 'Saqlash'}
-        </button>
-        <button
-          type="button"
-          onClick={() => router.push('/products')}
-          disabled={isLoading}
-          className="bg-gray-300 text-gray-700 px-6 py-2 rounded-lg hover:bg-gray-400 disabled:cursor-not-allowed transition-colors"
-        >
-          Bekor qilish
-        </button>
+      {error && <ErrorMessage>{error}</ErrorMessage>}
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" disabled={isSaving || isUploading}>
+          {isUploading ? 'Rasm yuklanmoqda' : isSaving ? 'Saqlanmoqda' : product ? 'Saqlash' : "Mahsulot qo'shish"}
+        </Button>
+        <ButtonLink href="/products" variant="quiet">Bekor qilish</ButtonLink>
       </div>
     </form>
   );
