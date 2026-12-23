@@ -6,7 +6,11 @@ const SettingSchema = new mongoose.Schema(
     phone: { type: String, trim: true, default: '' },
     address: { type: String, trim: true, default: '' },
     email: { type: String, trim: true, default: '' },
-    currency: { type: String, default: "so'm" },
+    currency: {
+      type: String,
+      enum: { values: ["so'm", '$', '€', '₽'], message: "Noma'lum valyuta" },
+      default: "so'm",
+    },
     lowStockThreshold: {
       type: Number,
       default: 10,

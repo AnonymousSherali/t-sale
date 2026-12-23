@@ -1,232 +1,160 @@
-import Layout from "@/components/Layout";
-import { useRouter } from "next/router";
-import { useEffect, useState } from "react";
-import { useSession } from "next-auth/react";
-import axios from "axios";
-import toast from "react-hot-toast";
-import useShopSettings, { formatMoney } from "@/lib/useShopSettings";
+import { useRouter } from 'next/router';
+import { useRef, useState } from 'react';
+import toast from 'react-hot-toast';
+import Icon from '@/components/icons';
+import { Button, ButtonLink, EmptyState, ErrorMessage, Field, PageHeader } from '@/components/ui';
+import { api, useApi } from '@/lib/api';
+import { formatMoney } from '@/lib/format';
+import useShopSettings from '@/lib/useShopSettings';
+
+const EMPTY_CUSTOMER = { customerName: '', customerPhone: '', customerEmail: '', customerAddress: '', notes: '' };
 
 export default function NewOrder() {
   const router = useRouter();
-  const { status } = useSession();
   const { currency } = useShopSettings();
+  const { data, error: loadError, reload } = useApi('/api/products', { view: 'options' });
+  const products = data?.data || [];
 
-  const [products, setProducts] = useState([]);
-  const [customerName, setCustomerName] = useState('');
-  const [customerPhone, setCustomerPhone] = useState('');
-  const [customerEmail, setCustomerEmail] = useState('');
-  const [customerAddress, setCustomerAddress] = useState('');
-  const [notes, setNotes] = useState('');
-  const [orderItems, setOrderItems] = useState([{ productId: '', title: '', price: 0, quantity: 1 }]);
+  const nextKey = useRef(1);
+  const [customer, setCustomer] = useState(EMPTY_CUSTOMER);
+  const [rows, setRows] = useState([{ key: 0, product: '', quantity: '1' }]);
   const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState('');
 
-  useEffect(() => {
-    if (status !== 'authenticated') return;
-    axios.get('/api/products')
-      .then(res => setProducts(res.data.data))
-      .catch(err => console.error(err));
-  }, [status]);
-
-  function handleProductChange(index, productId) {
-    const product = products.find(p => p._id === productId);
-    const updated = [...orderItems];
-    updated[index] = {
-      productId,
-      title: product?.title || '',
-      price: product?.price || 0,
-      stock: product?.stock ?? 0,
-      quantity: updated[index].quantity,
-    };
-    setOrderItems(updated);
+  const byId = new Map(products.map((p) => [p._id, p]));
+  // The same product on two rows draws on the same stock.
+  const requested = {};
+  for (const row of rows) {
+    if (row.product) requested[row.product] = (requested[row.product] || 0) + (Number(row.quantity) || 0);
   }
 
-  function handleQuantityChange(index, qty) {
-    const updated = [...orderItems];
-    updated[index].quantity = Math.max(1, Number(qty));
-    setOrderItems(updated);
+  function rowError({ product, quantity }) {
+    if (!product) return null;
+    if (!Number.isInteger(Number(quantity)) || Number(quantity) < 1) return 'Butun son kiriting';
+    const { stock = 0 } = byId.get(product);
+    return requested[product] > stock ? `Omborda ${stock} dona` : null;
   }
 
-  function addItem() {
-    setOrderItems([...orderItems, { productId: '', title: '', price: 0, quantity: 1 }]);
-  }
+  const chosen = rows.filter((row) => row.product);
+  const hasRowError = rows.some(rowError);
+  const total = chosen.reduce(
+    (sum, row) => sum + (byId.get(row.product)?.price || 0) * (Number(row.quantity) || 0),
+    0
+  );
 
-  function removeItem(index) {
-    if (orderItems.length === 1) return;
-    setOrderItems(orderItems.filter((_, i) => i !== index));
-  }
+  const updateRow = (key, change) =>
+    setRows((current) => current.map((row) => (row.key === key ? { ...row, ...change } : row)));
 
-  const totalAmount = orderItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  const bind = (name) => ({
+    name,
+    value: customer[name],
+    onChange: (e) => setCustomer((current) => ({ ...current, [name]: e.target.value })),
+    className: 'field',
+  });
 
-  async function handleSubmit(e) {
+  async function save(e) {
     e.preventDefault();
-    const validItems = orderItems.filter(i => i.productId);
-    if (validItems.length === 0) {
-      toast.error("Kamida bitta mahsulot tanlang");
-      return;
-    }
+    if (chosen.length === 0) return setError('Kamida bitta mahsulot tanlang');
+    if (hasRowError) return setError("Mahsulotlar sonini to'g'rilang");
 
     setIsSaving(true);
-    const loadingToast = toast.loading("Saqlanmoqda...");
+    setError('');
     try {
-      const items = validItems.map(i => ({
-        product: i.productId,
-        quantity: i.quantity,
-      }));
-      // Prices and titles are resolved server-side from the database.
-      await axios.post('/api/orders', {
-        customerName, customerPhone, customerEmail, customerAddress, notes,
-        items,
+      const { data: order } = await api('/api/orders', {
+        method: 'POST',
+        body: { ...customer, items: chosen.map((row) => ({ product: row.product, quantity: Number(row.quantity) })) },
       });
-      toast.success("Buyurtma yaratildi!", { id: loadingToast });
+      toast.success(`${order.orderNumber} yaratildi`);
       await router.push('/orders');
-    } catch (error) {
-      const msg = error.response?.data?.error || "Xatolik yuz berdi";
-      toast.error(msg, { id: loadingToast });
-    } finally {
+    } catch (err) {
+      setError(err.message);
       setIsSaving(false);
+      // Someone else may have bought the stock; show what is left now.
+      if (err.status === 409) reload();
     }
   }
 
   return (
-    <Layout>
-      <h1 className="text-2xl font-bold mb-6">Yangi buyurtma</h1>
+    <>
+      <PageHeader title="Yangi buyurtma" />
+      {loadError && <ErrorMessage onRetry={reload}>{loadError.message}</ErrorMessage>}
 
-      <form onSubmit={handleSubmit} className="space-y-6">
-        {/* Customer Info */}
-        <div className="bg-white border border-gray-200 rounded-lg p-6">
-          <h2 className="text-lg font-bold text-gray-800 mb-4">Mijoz ma'lumotlari</h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-1">Ism Familiya *</label>
-              <input
-                type="text" required value={customerName}
-                onChange={e => setCustomerName(e.target.value)}
-                placeholder="Ism Familiya"
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-1">Telefon *</label>
-              <input
-                type="tel" required value={customerPhone}
-                onChange={e => setCustomerPhone(e.target.value)}
-                placeholder="+998 XX XXX XX XX"
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-1">Email</label>
-              <input
-                type="email" value={customerEmail}
-                onChange={e => setCustomerEmail(e.target.value)}
-                placeholder="email@example.com"
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-1">Manzil *</label>
-              <input
-                type="text" required value={customerAddress}
-                onChange={e => setCustomerAddress(e.target.value)}
-                placeholder="Yetkazib berish manzili"
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-          </div>
+      {data && products.length === 0 ? (
+        <div className="panel">
+          <EmptyState title="Avval mahsulot qo'shing">
+            <p className="mb-4">Buyurtma ombordagi mahsulotlardan tuziladi.</p>
+            <ButtonLink href="/products/new">Mahsulot qo'shish</ButtonLink>
+          </EmptyState>
         </div>
+      ) : (
+        <form onSubmit={save} className="grid items-start gap-4 lg:grid-cols-[1fr_20rem] lg:gap-5">
+          <div className="space-y-4 lg:space-y-5">
+            <section className="panel">
+              <h2 className="mb-4 font-bold">Mahsulotlar</h2>
+              <ul className="space-y-4">
+                {rows.map((row, index) => {
+                  const product = byId.get(row.product);
+                  return (
+                    <li key={row.key} className="grid grid-cols-[1fr_44px] gap-3 border-b border-slate-200 pb-4 last:border-0 last:pb-0 sm:grid-cols-[1fr_6.5rem_9rem_44px]">
+                      <Field label={`${index + 1}-mahsulot`} className="col-span-2 sm:col-span-1">
+                        {(props) => (
+                          <select {...props} className="field" disabled={!data} value={row.product} onChange={(e) => updateRow(row.key, { product: e.target.value })}>
+                            <option value="">{data ? 'Tanlang' : 'Yuklanmoqda'}</option>
+                            {products.map((p) => (
+                              <option key={p._id} value={p._id} disabled={!p.stock}>
+                                {p.title} ({p.stock ? `${p.stock} dona` : 'tugagan'})
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </Field>
+                      <Field label="Soni" error={rowError(row)}>
+                        {(props) => (
+                          <input {...props} type="number" inputMode="numeric" min="1" step="1" className="field" value={row.quantity} onChange={(e) => updateRow(row.key, { quantity: e.target.value })} />
+                        )}
+                      </Field>
+                      <p className="col-start-1 self-center empty:hidden sm:empty:block font-semibold tabular-nums sm:col-start-auto sm:self-start sm:pt-9 sm:text-right">
+                        {product && formatMoney(product.price * (Number(row.quantity) || 0), currency)}
+                      </p>
+                      <button
+                        type="button"
+                        aria-label={`${index + 1}-mahsulotni olib tashlash`}
+                        disabled={rows.length === 1}
+                        onClick={() => setRows((current) => current.filter((r) => r.key !== row.key))}
+                        className="col-start-2 flex h-11 w-11 items-center justify-center rounded-md text-slate-600 hover:bg-red-50 hover:text-red-700 disabled:hidden sm:disabled:invisible sm:disabled:flex sm:col-start-auto sm:mt-[26px]"
+                      >
+                        <Icon name="close" />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+              <Button variant="quiet" className="-ml-4 mt-2" onClick={() => setRows((current) => [...current, { key: nextKey.current++, product: '', quantity: '1' }])}>
+                Yana mahsulot qo'shish
+              </Button>
+            </section>
 
-        {/* Order Items */}
-        <div className="bg-white border border-gray-200 rounded-lg p-6">
-          <h2 className="text-lg font-bold text-gray-800 mb-4">Mahsulotlar</h2>
-          <div className="space-y-3">
-            {orderItems.map((item, index) => (
-              <div key={index} className="grid grid-cols-12 gap-2 items-end">
-                <div className="col-span-6">
-                  {index === 0 && <label className="block text-sm font-semibold text-gray-700 mb-1">Mahsulot</label>}
-                  <select
-                    value={item.productId}
-                    onChange={e => handleProductChange(index, e.target.value)}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  >
-                    <option value="">— Tanlang —</option>
-                    {products.map(p => (
-                      <option key={p._id} value={p._id}>
-                        {p.title} ({formatMoney(p.price, currency)}) — {p.stock ?? 0} dona
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="col-span-2">
-                  {index === 0 && <label className="block text-sm font-semibold text-gray-700 mb-1">Soni</label>}
-                  <input
-                    type="number" min="1"
-                    value={item.quantity}
-                    onChange={e => handleQuantityChange(index, e.target.value)}
-                    className={`w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 ${
-                      item.productId && item.quantity > (item.stock ?? 0)
-                        ? 'border-red-400 bg-red-50'
-                        : 'border-gray-300'
-                    }`}
-                  />
-                  {item.productId && item.quantity > (item.stock ?? 0) && (
-                    <p className="text-xs text-red-600 mt-1">
-                      Omborda {item.stock ?? 0} dona
-                    </p>
-                  )}
-                </div>
-                <div className="col-span-3">
-                  {index === 0 && <label className="block text-sm font-semibold text-gray-700 mb-1">Summa</label>}
-                  <div className="px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-700">
-                    {formatMoney(item.price * item.quantity, currency)}
-                  </div>
-                </div>
-                <div className="col-span-1">
-                  {index === 0 && <div className="mb-1 h-5" />}
-                  <button
-                    type="button" onClick={() => removeItem(index)}
-                    disabled={orderItems.length === 1}
-                    className="w-full py-2 bg-red-100 text-red-600 rounded-lg hover:bg-red-200 disabled:opacity-30 disabled:cursor-not-allowed"
-                  >
-                    ×
-                  </button>
-                </div>
+            <section className="panel">
+              <h2 className="mb-4 font-bold">Mijoz</h2>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Ism familiya" required>{(props) => <input {...props} {...bind('customerName')} maxLength={200} autoComplete="off" />}</Field>
+                <Field label="Telefon" required>{(props) => <input {...props} {...bind('customerPhone')} type="tel" maxLength={50} placeholder="+998 90 123 45 67" autoComplete="off" />}</Field>
+                <Field label="Yetkazish manzili" required className="sm:col-span-2">{(props) => <input {...props} {...bind('customerAddress')} maxLength={500} autoComplete="off" />}</Field>
+                <Field label="Email">{(props) => <input {...props} {...bind('customerEmail')} type="email" maxLength={200} autoComplete="off" />}</Field>
+                <Field label="Izoh">{(props) => <input {...props} {...bind('notes')} maxLength={2000} placeholder="Masalan, kechqurun yetkazish" />}</Field>
               </div>
-            ))}
+            </section>
           </div>
 
-          <button type="button" onClick={addItem}
-            className="mt-3 text-blue-600 hover:text-blue-800 text-sm font-semibold">
-            + Mahsulot qo'shish
-          </button>
-
-          <div className="mt-4 pt-4 border-t border-gray-200 text-right">
-            <span className="text-lg font-bold text-gray-800">
-              Jami: {formatMoney(totalAmount, currency)}
-            </span>
-          </div>
-        </div>
-
-        {/* Notes */}
-        <div className="bg-white border border-gray-200 rounded-lg p-6">
-          <label className="block text-sm font-semibold text-gray-700 mb-1">Izoh (ixtiyoriy)</label>
-          <textarea
-            value={notes} onChange={e => setNotes(e.target.value)}
-            rows="2" placeholder="Qo'shimcha ma'lumot..."
-            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-          />
-        </div>
-
-        <div className="flex gap-2">
-          <button type="submit" disabled={isSaving}
-            className="bg-blue-900 text-white px-6 py-2 rounded-lg hover:bg-blue-800 disabled:bg-gray-400 disabled:cursor-not-allowed transition-colors">
-            {isSaving ? 'Saqlanmoqda...' : 'Buyurtmani saqlash'}
-          </button>
-          <button type="button" onClick={() => router.push('/orders')}
-            className="bg-gray-300 text-gray-700 px-6 py-2 rounded-lg hover:bg-gray-400 transition-colors">
-            Bekor qilish
-          </button>
-        </div>
-      </form>
-    </Layout>
+          <aside className="panel lg:sticky lg:top-8">
+            <p className="text-sm text-slate-600">Jami</p>
+            <p className="mb-4 text-2xl font-bold tracking-tight tabular-nums">{formatMoney(total, currency)}</p>
+            {error && <ErrorMessage>{error}</ErrorMessage>}
+            <Button type="submit" className="w-full" disabled={isSaving}>{isSaving ? 'Yaratilmoqda' : 'Buyurtma yaratish'}</Button>
+            <ButtonLink href="/orders" variant="quiet" className="mt-2 w-full">Bekor qilish</ButtonLink>
+          </aside>
+        </form>
+      )}
+    </>
   );
 }

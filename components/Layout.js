@@ -1,113 +1,155 @@
-import { useSession, signIn, signOut } from "next-auth/react";
-import { useRouter } from "next/router";
-import Nav from "@/components/Nav";
+import Head from 'next/head';
+import Link from 'next/link';
+import { useRouter } from 'next/router';
+import { useSession, signIn, signOut } from 'next-auth/react';
+import Icon from '@/components/icons';
+import { Button } from '@/components/ui';
+import useShopSettings from '@/lib/useShopSettings';
 
 // NextAuth sends refused or failed sign-ins back here as `/?error=<code>`.
 const AUTH_ERRORS = {
-  AccessDenied: "Bu Google akkauntga admin panelga kirish ruxsati berilmagan.",
-  OAuthAccountNotLinked: "Bu email boshqa kirish usuli bilan bog'langan.",
-  Configuration: "Server sozlamalarida xatolik. Administratorga murojaat qiling.",
+  AccessDenied: "Bu Google akkauntga ruxsat berilmagan. Boshqa akkaunt bilan kiring yoki do'kon egasidan ruxsat so'rang.",
+  Configuration: "Kirish xizmati noto'g'ri sozlangan. Server sozlamalarini tekshiring.",
 };
+
+const NAV = [
+  { href: '/', label: 'Bosh sahifa', icon: 'home' },
+  { href: '/products', label: 'Mahsulotlar', icon: 'box' },
+  { href: '/orders', label: 'Buyurtmalar', icon: 'orders' },
+  { href: '/settings', label: 'Sozlamalar', icon: 'settings' },
+];
 
 function AuthScreen({ title, message, error, children }) {
   return (
-    <div className="bg-blue-900 w-screen h-screen flex items-center justify-center p-4">
-      <div className="text-center max-w-sm">
-        <h1 className="text-2xl font-bold text-white mb-1">{title}</h1>
-        <p className="text-blue-200 mb-6">{message}</p>
+    <main className="flex min-h-dvh items-center justify-center bg-cobalt-900 p-4">
+      <Head>
+        <title>Kirish | T-Sale</title>
+      </Head>
+      <div className="w-full max-w-sm rounded-lg bg-white p-8">
+        <p className="mb-6 text-xl font-extrabold tracking-tight text-cobalt-700">T-Sale</p>
+        <h1 className="text-lg font-bold">{title}</h1>
+        <p className="mt-1 text-sm text-slate-600">{message}</p>
         {error && (
-          <p className="mb-6 p-3 bg-red-100 text-red-800 rounded-lg text-sm">{error}</p>
+          <p role="alert" className="mt-4 rounded-md bg-red-50 p-3 text-sm text-red-900">{error}</p>
         )}
-        {children}
+        <div className="mt-6">{children}</div>
       </div>
+    </main>
+  );
+}
+
+function isActive(pathname, href) {
+  return href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(`${href}/`);
+}
+
+function Shell({ user, children }) {
+  const { pathname } = useRouter();
+  const { shopName } = useShopSettings();
+
+  return (
+    <div className="min-h-dvh lg:pl-60">
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-white focus:px-4 focus:py-2"
+      >
+        Asosiy qismga o'tish
+      </a>
+
+      <header className="flex h-14 items-center justify-between gap-3 bg-cobalt-900 pl-4 pr-2 text-white lg:hidden">
+        <span className="truncate font-bold">{shopName || 'T-Sale'}</span>
+        <button
+          type="button"
+          onClick={() => signOut()}
+          aria-label="Chiqish"
+          className="flex h-11 w-11 items-center justify-center rounded-md hover:bg-white/10"
+        >
+          <Icon name="logout" />
+        </button>
+      </header>
+
+      {/* One navigation: a tab bar under the thumb on phones, a sidebar on desktop. */}
+      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-300 bg-white pb-[env(safe-area-inset-bottom)] lg:inset-y-0 lg:right-auto lg:flex lg:w-60 lg:flex-col lg:border-0 lg:bg-cobalt-900 lg:p-3">
+        <p className="hidden truncate px-3 pb-6 pt-3 text-lg font-extrabold tracking-tight text-white lg:block">
+          {shopName || 'T-Sale'}
+        </p>
+        <nav aria-label="Asosiy" className="grid grid-cols-4 lg:grid-cols-1 lg:gap-1">
+          {NAV.map(({ href, label, icon }) => {
+            const active = isActive(pathname, href);
+            return (
+              <Link
+                key={href}
+                href={href}
+                aria-current={active ? 'page' : undefined}
+                className={`flex min-h-[56px] flex-col items-center justify-center gap-1 text-xs font-medium focus-visible:ring-inset lg:min-h-[44px] lg:flex-row lg:justify-start lg:gap-3 lg:rounded-md lg:px-3 lg:text-sm lg:focus-visible:ring-white lg:focus-visible:ring-offset-0 ${
+                  active
+                    ? 'text-cobalt-700 lg:bg-white lg:text-cobalt-800'
+                    : 'text-slate-600 lg:text-cobalt-100 lg:hover:bg-white/10'
+                }`}
+              >
+                <Icon name={icon} />
+                {label}
+              </Link>
+            );
+          })}
+        </nav>
+        <div className="mt-auto hidden items-center gap-2 pl-3 text-white lg:flex">
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-medium">{user.name}</p>
+            <p className="truncate text-xs text-cobalt-200">{user.email}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => signOut()}
+            aria-label="Chiqish"
+            title="Chiqish"
+            className="flex h-11 w-11 items-center justify-center rounded-md hover:bg-white/10 focus-visible:ring-white focus-visible:ring-offset-0"
+          >
+            <Icon name="logout" />
+          </button>
+        </div>
+      </div>
+
+      <main id="main" className="mx-auto max-w-6xl px-4 pb-24 pt-5 lg:px-8 lg:pb-12 lg:pt-8">
+        {children}
+      </main>
     </div>
   );
 }
 
-export default function Layout({children}) {
+/** Pages render only for a signed-in admin, so they can load data right away. */
+export default function Layout({ children }) {
   const { data: session, status } = useSession();
   const router = useRouter();
 
-  // These pages are statically generated, so the first client paint has no
-  // session yet. Without this branch every page load flashes the login screen
-  // before the real content appears.
   if (status === 'loading') {
     return (
-      <div className="bg-blue-900 w-screen h-screen flex items-center justify-center">
-        <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-white"></div>
+      <div role="status" className="flex min-h-dvh items-center justify-center bg-cobalt-900">
+        <span className="sr-only">Yuklanmoqda</span>
+        <div className="h-8 w-8 animate-spin rounded-full border-2 border-white/30 border-t-white" />
       </div>
     );
   }
 
   if (!session) {
-    const errorCode = router.query.error;
-    const error = errorCode ? AUTH_ERRORS[errorCode] || "Kirishda xatolik yuz berdi. Qayta urinib ko'ring." : null;
-
-    return (
-      <AuthScreen title="E-commerce Admin" message="Davom etish uchun tizimga kiring" error={error}>
-        <button
-          onClick={() => signIn("google")}
-          className="bg-white text-gray-700 font-semibold py-3 px-6 rounded-lg hover:bg-gray-100 transition-colors"
-        >
-          Google orqali kirish
-        </button>
-      </AuthScreen>
-    );
-  }
-
-  // A session that outlived its admin rights — created before ADMIN_EMAILS was
-  // set, or for an address since removed. The API refuses it with 403, so show
-  // why instead of a panel full of failed requests.
-  if (session.user?.isAdmin === false) {
+    const code = router.query.error;
     return (
       <AuthScreen
-        title="Ruxsat yo'q"
-        message={`${session.user.email} akkauntiga admin panelga kirish ruxsati berilmagan.`}
+        title="Boshqaruv paneliga kirish"
+        message="Do'kon egasi ruxsat bergan Google akkaunt bilan kiring."
+        error={code && (AUTH_ERRORS[code] || "Kirib bo'lmadi. Qayta urinib ko'ring.")}
       >
-        <button
-          onClick={() => signOut()}
-          className="bg-white text-gray-700 font-semibold py-3 px-6 rounded-lg hover:bg-gray-100 transition-colors"
-        >
-          Boshqa akkaunt bilan kirish
-        </button>
+        <Button className="w-full" onClick={() => signIn('google')}>Google orqali kirish</Button>
       </AuthScreen>
     );
   }
 
-  return (
-    <div className="bg-blue-900 min-h-screen flex">
-      <Nav />
-      <div className="flex-grow flex flex-col">
-        <header className="bg-white mt-2 mr-2 rounded-lg p-4 flex justify-between items-center">
-          <h2 className="text-xl font-semibold text-gray-700">E-commerce Admin</h2>
-          <div className="flex items-center gap-4">
-            <div className="flex items-center gap-2">
-              {session.user?.image && (
-                <img
-                  src={session.user.image}
-                  alt={session.user.name}
-                  className="w-10 h-10 rounded-full"
-                />
-              )}
-              <div className="text-right">
-                <p className="text-sm font-semibold text-gray-700">
-                  {session.user?.name}
-                </p>
-                <p className="text-xs text-gray-500">{session.user?.email}</p>
-              </div>
-            </div>
-            <button
-              onClick={() => signOut()}
-              className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg transition-colors text-sm"
-            >
-              Chiqish
-            </button>
-          </div>
-        </header>
-        <div className="bg-white flex-grow mt-2 mr-2 mb-2 rounded-lg p-4">
-          {children}
-        </div>
-      </div>
-    </div>
-  );
+  if (!session.user?.isAdmin) {
+    return (
+      <AuthScreen title="Ruxsat yo'q" message={`${session.user?.email} akkaunti bu panelga kira olmaydi.`}>
+        <Button className="w-full" onClick={() => signOut()}>Boshqa akkaunt bilan kirish</Button>
+      </AuthScreen>
+    );
+  }
+
+  return <Shell user={session.user}>{children}</Shell>;
 }

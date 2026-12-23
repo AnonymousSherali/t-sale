@@ -1,69 +1,39 @@
-import dbConnect from '@/lib/mongoose';
 import Product from '@/models/Product';
-import { requireSession, pickFields, sendError } from '@/lib/apiHelpers';
+import { adminRoute, HttpError, pickFields, queryString } from '@/lib/apiHelpers';
 
 const PRODUCT_FIELDS = ['title', 'description', 'price', 'category', 'images', 'stock', 'sku'];
 
-export default async function handler(req, res) {
-  const { id } = req.query;
+const notFound = () => new HttpError(404, 'Mahsulot topilmadi');
 
-  const session = await requireSession(req, res);
-  if (!session) return;
-
-  await dbConnect();
-
-  switch (req.method) {
-    case 'GET':
-      try {
-        const product = await Product.findById(id);
-        if (!product) {
-          return res.status(404).json({ success: false, error: 'Mahsulot topilmadi' });
-        }
-        res.status(200).json({ success: true, data: product });
-      } catch (error) {
-        sendError(res, error);
-      }
-      break;
-
-    case 'PUT':
-      try {
-        const updates = pickFields(req.body, PRODUCT_FIELDS);
-
-        // A blank SKU must be removed rather than stored as '', otherwise the
-        // unique index treats every SKU-less product as the same value.
-        const update = { $set: updates };
-        if (updates.sku === '' || updates.sku === null) {
-          delete updates.sku;
-          update.$unset = { sku: 1 };
-        }
-
-        const product = await Product.findByIdAndUpdate(id, update, {
-          new: true,
-          runValidators: true,
-        });
-        if (!product) {
-          return res.status(404).json({ success: false, error: 'Mahsulot topilmadi' });
-        }
-        res.status(200).json({ success: true, data: product });
-      } catch (error) {
-        sendError(res, error);
-      }
-      break;
-
-    case 'DELETE':
-      try {
-        const deleted = await Product.findByIdAndDelete(id);
-        if (!deleted) {
-          return res.status(404).json({ success: false, error: 'Mahsulot topilmadi' });
-        }
-        res.status(200).json({ success: true, data: {} });
-      } catch (error) {
-        sendError(res, error);
-      }
-      break;
-
-    default:
-      res.setHeader('Allow', ['GET', 'PUT', 'DELETE']);
-      res.status(405).json({ success: false, error: `${req.method} usuli qo'llab-quvvatlanmaydi` });
-  }
+async function read(req, res) {
+  const product = await Product.findById(queryString(req.query.id)).lean();
+  if (!product) throw notFound();
+  res.status(200).json({ success: true, data: product });
 }
+
+async function update(req, res) {
+  const updates = pickFields(req.body, PRODUCT_FIELDS);
+  const change = { $set: updates };
+
+  // A blank SKU is removed rather than stored as '', otherwise the unique index
+  // treats every product without a SKU as having the same one.
+  if (updates.sku === '' || updates.sku === null) {
+    delete updates.sku;
+    change.$unset = { sku: 1 };
+  }
+
+  const product = await Product.findByIdAndUpdate(queryString(req.query.id), change, {
+    returnDocument: 'after',
+    runValidators: true,
+  });
+  if (!product) throw notFound();
+  res.status(200).json({ success: true, data: product });
+}
+
+async function remove(req, res) {
+  const product = await Product.findByIdAndDelete(queryString(req.query.id));
+  if (!product) throw notFound();
+  res.status(200).json({ success: true, data: {} });
+}
+
+export default adminRoute({ GET: read, PUT: update, DELETE: remove });

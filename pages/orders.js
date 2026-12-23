@@ -1,237 +1,190 @@
-import Layout from "@/components/Layout";
-import Link from "next/link";
-import { useEffect, useState } from "react";
-import { useSession } from "next-auth/react";
-import axios from "axios";
-import toast from "react-hot-toast";
-import ConfirmDialog from "@/components/ConfirmDialog";
-import ExportButton from "@/components/ExportButton";
-import { ORDER_STATUSES, getStatusColor } from "@/lib/orderStatus";
-import useShopSettings, { formatMoney } from "@/lib/useShopSettings";
+import { useRouter } from 'next/router';
+import { useState } from 'react';
+import toast from 'react-hot-toast';
+import ExportButton from '@/components/ExportButton';
+import {
+  Button, ButtonLink, ConfirmDialog, EmptyState, ErrorMessage, PageHeader, Pagination, SearchInput, Skeleton,
+} from '@/components/ui';
+import { api, useApi, useDebounced } from '@/lib/api';
+import { formatDateTime, formatMoney } from '@/lib/format';
+import { CANCELLED_STATUS, DELIVERED_STATUS, ORDER_STATUSES, getStatusStyle } from '@/lib/orderStatus';
+import useShopSettings from '@/lib/useShopSettings';
 
-export default function Orders() {
-  const { status: authStatus } = useSession();
+const PAGE_SIZE = 20;
+
+function OrderCard({ order, currency, isSaving, onStatusChange, onDelete }) {
+  return (
+    <article className="panel" aria-labelledby={`order-${order._id}`}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 id={`order-${order._id}`} className="font-bold tabular-nums">{order.orderNumber}</h2>
+          <p className="text-sm text-slate-600">{formatDateTime(order.createdAt)}</p>
+        </div>
+        <select
+          aria-label={`${order.orderNumber} holati`}
+          value={order.status}
+          disabled={isSaving}
+          onChange={(e) => onStatusChange(order, e.target.value)}
+          className={`min-h-[44px] rounded-md border-0 px-3 text-base font-semibold disabled:opacity-60 sm:text-sm ${getStatusStyle(order.status).badge}`}
+        >
+          {ORDER_STATUSES.map((s) => <option key={s} className="bg-white text-ink">{s}</option>)}
+        </select>
+      </div>
+
+      <div className="mt-4 grid gap-5 md:grid-cols-[1fr_1.4fr]">
+        <div className="text-sm">
+          <p className="text-base font-medium">{order.customerName}</p>
+          <a href={`tel:${order.customerPhone.replace(/[^\d+]/g, '')}`} className="inline-block py-1 font-medium text-cobalt-700 hover:underline">
+            {order.customerPhone}
+          </a>
+          {order.customerEmail && <p className="break-all text-slate-700">{order.customerEmail}</p>}
+          <p className="text-slate-700">{order.customerAddress}</p>
+          {order.notes && <p className="mt-2 rounded-md bg-amber-50 px-3 py-2">Izoh: {order.notes}</p>}
+        </div>
+        <div>
+          <ul className="space-y-1.5 text-sm">
+            {order.items.map((item, i) => (
+              <li key={i} className="flex justify-between gap-4">
+                <span>{item.title} <span className="whitespace-nowrap text-slate-600">× {item.quantity}</span></span>
+                <span className="shrink-0 tabular-nums">{formatMoney(item.price * item.quantity, currency)}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-3 flex justify-between gap-4 border-t border-slate-300 pt-3 font-bold">
+            <span>Jami</span>
+            <span className="tabular-nums">{formatMoney(order.totalAmount, currency)}</span>
+          </p>
+        </div>
+      </div>
+      <div className="-mb-2 mt-2 flex justify-end">
+        <Button variant="quietDanger" className="!px-3" onClick={() => onDelete(order)} aria-label={`${order.orderNumber}: o'chirish`}>
+          O'chirish
+        </Button>
+      </div>
+    </article>
+  );
+}
+
+function Orders({ initialStatus }) {
   const { currency } = useShopSettings();
-  const [orders, setOrders] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [filterStatus, setFilterStatus] = useState("");
+  const [search, setSearch] = useState('');
+  const [status, setStatus] = useState(ORDER_STATUSES.includes(initialStatus) ? initialStatus : '');
+  const [page, setPage] = useState(1);
+  const [savingId, setSavingId] = useState(null);
   const [pendingDelete, setPendingDelete] = useState(null);
 
-  useEffect(() => {
-    if (authStatus === "authenticated") fetchOrders();
-    else if (authStatus === "unauthenticated") setIsLoading(false);
-  }, [authStatus]);
+  const query = { search: useDebounced(search), status };
+  const { data, error, isLoading, reload } = useApi('/api/orders', { ...query, page, limit: PAGE_SIZE });
+  const counts = data?.statusCounts || {};
+  const all = Object.values(counts).reduce((sum, n) => sum + n, 0);
 
-  async function fetchOrders() {
+  async function changeStatus(order, next) {
+    setSavingId(order._id);
     try {
-      setIsLoading(true);
-      const response = await axios.get("/api/orders");
-      setOrders(response.data.data);
-      setError("");
-    } catch (error) {
-      setError("Buyurtmalarni yuklashda xatolik yuz berdi");
-      console.error(error);
+      await api(`/api/orders/${order._id}`, { method: 'PUT', body: { status: next } });
+      toast.success(`${order.orderNumber}: ${next}`);
+    } catch (err) {
+      toast.error(err.message);
     } finally {
-      setIsLoading(false);
-    }
-  }
-
-  async function updateOrderStatus(orderId, newStatus) {
-    const loadingToast = toast.loading("Yangilanmoqda...");
-    try {
-      await axios.put(`/api/orders/${orderId}`, { status: newStatus });
-      toast.success("Status yangilandi!", { id: loadingToast });
-      fetchOrders();
-    } catch (error) {
-      const msg = error.response?.data?.error || "Yangilashda xatolik yuz berdi";
-      toast.error(msg, { id: loadingToast });
+      setSavingId(null);
+      reload();
     }
   }
 
   async function deleteOrder() {
     const { _id, orderNumber } = pendingDelete;
     setPendingDelete(null);
-    const loadingToast = toast.loading("O'chirilmoqda...");
     try {
-      await axios.delete(`/api/orders/${_id}`);
-      toast.success(`${orderNumber} o'chirildi`, { id: loadingToast });
-      fetchOrders();
-    } catch (error) {
-      const msg = error.response?.data?.error || "O'chirishda xatolik yuz berdi";
-      toast.error(msg, { id: loadingToast });
+      await api(`/api/orders/${_id}`, { method: 'DELETE' });
+      toast.success(`${orderNumber} o'chirildi`);
+      if (data.data.length === 1 && page > 1) setPage(page - 1);
+      else reload();
+    } catch (err) {
+      toast.error(err.message);
     }
   }
 
-  const visibleOrders = filterStatus
-    ? orders.filter((o) => o.status === filterStatus)
-    : orders;
+  const keepsStock = [CANCELLED_STATUS, DELIVERED_STATUS].includes(pendingDelete?.status);
 
   return (
-    <Layout>
-      <div className="flex flex-wrap justify-between items-center gap-2 mb-6">
-        <h1 className="text-2xl font-bold">Buyurtmalar</h1>
-        <div className="flex flex-wrap gap-2">
-          <ExportButton
-            url="/api/orders/export"
-            params={{ status: filterStatus }}
-            disabled={visibleOrders.length === 0}
-            label={
-              filterStatus
-                ? `Eksport (${visibleOrders.length} ta)`
-                : "Excel'ga eksport"
-            }
-          />
-          <Link
-            href="/orders/new"
-            className="bg-blue-900 text-white rounded-lg py-2 px-4 hover:bg-blue-800 transition-colors"
-          >
-            Yangi buyurtma
-          </Link>
-        </div>
+    <>
+      <PageHeader title="Buyurtmalar">
+        <ExportButton url="/api/orders/export" params={query} disabled={!data?.total} />
+        <ButtonLink href="/orders/new">Yangi buyurtma</ButtonLink>
+      </PageHeader>
+
+      <div className="mb-4 grid gap-3 sm:grid-cols-[2fr_1fr]">
+        <SearchInput
+          value={search}
+          onChange={(value) => {
+            setSearch(value);
+            setPage(1);
+          }}
+          label="Raqam, mijoz yoki telefon"
+        />
+        <select
+          aria-label="Holati"
+          className="field"
+          value={status}
+          onChange={(e) => {
+            setStatus(e.target.value);
+            setPage(1);
+          }}
+        >
+          <option value="">Barcha holatlar ({all})</option>
+          {ORDER_STATUSES.map((s) => <option key={s} value={s}>{s} ({counts[s] || 0})</option>)}
+        </select>
       </div>
 
-      {error && (
-        <div className="mb-4 p-4 bg-red-100 text-red-700 rounded-lg">{error}</div>
-      )}
-
-      {!isLoading && orders.length > 0 && (
-        <div className="mb-4 flex items-center gap-2">
-          <label className="text-sm text-gray-600">Status:</label>
-          <select
-            value={filterStatus}
-            onChange={(e) => setFilterStatus(e.target.value)}
-            className="px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-          >
-            <option value="">Barchasi ({orders.length})</option>
-            {ORDER_STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {s} ({orders.filter((o) => o.status === s).length})
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
-
-      {isLoading ? (
-        <div className="text-center py-8">
-          <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-blue-900"></div>
-          <p className="mt-2 text-gray-600">Yuklanmoqda...</p>
-        </div>
-      ) : orders.length === 0 ? (
-        <div className="text-center py-8 text-gray-600">
-          Hali buyurtmalar yo'q. Birinchi buyurtmani qo'shing!
-        </div>
-      ) : visibleOrders.length === 0 ? (
-        <div className="text-center py-8 text-gray-600">
-          Bu statusda buyurtma yo'q
+      {error && <ErrorMessage onRetry={reload}>{error.message}</ErrorMessage>}
+      {!data ? (
+        !error && <Skeleton rows={3} className="h-44" />
+      ) : data.data.length === 0 ? (
+        <div className="panel">
+          {query.search || status ? (
+            <EmptyState title="Bunday buyurtma topilmadi">Qidiruv so'zini yoki holatni o'zgartirib ko'ring.</EmptyState>
+          ) : (
+            <EmptyState title="Hali buyurtma yo'q">
+              <ButtonLink href="/orders/new">Buyurtma yaratish</ButtonLink>
+            </EmptyState>
+          )}
         </div>
       ) : (
-        <div className="grid gap-4">
-          {visibleOrders.map((order) => (
-            <div
-              key={order._id}
-              className="bg-white border border-gray-200 rounded-lg p-6 hover:shadow-md transition-shadow"
-            >
-              <div className="flex flex-col md:flex-row md:justify-between md:items-start gap-4 mb-4">
-                <div>
-                  <h3 className="text-lg font-bold text-gray-800">
-                    {order.orderNumber}
-                  </h3>
-                  <p className="text-sm text-gray-600">
-                    {order.createdAt
-                      ? new Date(order.createdAt).toLocaleString("uz-UZ")
-                      : "-"}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <select
-                    value={order.status}
-                    onChange={(e) => updateOrderStatus(order._id, e.target.value)}
-                    className={`px-3 py-1 rounded-full text-sm font-semibold border-0 ${getStatusColor(
-                      order.status
-                    )}`}
-                  >
-                    {ORDER_STATUSES.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    onClick={() => setPendingDelete(order)}
-                    title="Buyurtmani o'chirish"
-                    className="px-3 py-1 bg-red-100 text-red-700 rounded-lg hover:bg-red-200 transition-colors text-sm"
-                  >
-                    O'chirish
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-                <div>
-                  <h4 className="text-sm font-semibold text-gray-700 mb-2">
-                    Mijoz ma'lumotlari
-                  </h4>
-                  <p className="text-sm text-gray-600">
-                    <span className="font-semibold">Ismi:</span> {order.customerName}
-                  </p>
-                  <p className="text-sm text-gray-600">
-                    <span className="font-semibold">Telefon:</span>{" "}
-                    <a href={`tel:${order.customerPhone}`} className="text-blue-600 hover:underline">
-                      {order.customerPhone}
-                    </a>
-                  </p>
-                  {order.customerEmail && (
-                    <p className="text-sm text-gray-600">
-                      <span className="font-semibold">Email:</span> {order.customerEmail}
-                    </p>
-                  )}
-                  <p className="text-sm text-gray-600">
-                    <span className="font-semibold">Manzil:</span> {order.customerAddress}
-                  </p>
-                </div>
-
-                <div>
-                  <h4 className="text-sm font-semibold text-gray-700 mb-2">
-                    Mahsulotlar ({order.items?.length || 0})
-                  </h4>
-                  <ul className="text-sm text-gray-600 space-y-1">
-                    {(order.items || []).map((item, index) => (
-                      <li key={index}>
-                        {item.title} × {item.quantity} ={" "}
-                        {formatMoney((item.price || 0) * (item.quantity || 0), currency)}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
-
-              {order.notes && (
-                <div className="mb-4">
-                  <h4 className="text-sm font-semibold text-gray-700 mb-1">Izoh:</h4>
-                  <p className="text-sm text-gray-600">{order.notes}</p>
-                </div>
-              )}
-
-              <div className="pt-4 border-t border-gray-200">
-                <p className="text-lg font-bold text-gray-800 text-right">
-                  Jami: {formatMoney(order.totalAmount, currency)}
-                </p>
-              </div>
-            </div>
-          ))}
+        <div aria-busy={isLoading} className={isLoading ? 'opacity-60 transition-opacity' : ''}>
+          <div className="space-y-3">
+            {data.data.map((order) => (
+              <OrderCard
+                key={order._id}
+                order={order}
+                currency={currency}
+                isSaving={savingId === order._id}
+                onStatusChange={changeStatus}
+                onDelete={setPendingDelete}
+              />
+            ))}
+          </div>
+          <Pagination page={page} limit={PAGE_SIZE} total={data.total} onChange={setPage} />
         </div>
       )}
 
       <ConfirmDialog
         open={Boolean(pendingDelete)}
-        title="Buyurtmani o'chirish"
-        message={`${pendingDelete?.orderNumber} buyurtmasini o'chirmoqchimisiz? Mahsulotlar omborga qaytariladi.`}
-        confirmLabel="O'chirish"
+        title={`${pendingDelete?.orderNumber} o'chirilsinmi?`}
+        message={
+          keepsStock
+            ? "Buyurtma butunlay o'chiriladi. Ombordagi qoldiq o'zgarmaydi."
+            : "Buyurtma butunlay o'chiriladi, undagi mahsulotlar omborga qaytariladi."
+        }
+        confirmLabel="Buyurtmani o'chirish"
         onConfirm={deleteOrder}
         onCancel={() => setPendingDelete(null)}
       />
-    </Layout>
+    </>
   );
+}
+
+export default function OrdersPage() {
+  const router = useRouter();
+  if (!router.isReady) return null;
+  return <Orders key={router.query.status} initialStatus={router.query.status} />;
 }

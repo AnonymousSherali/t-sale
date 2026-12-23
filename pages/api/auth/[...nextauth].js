@@ -1,25 +1,27 @@
 import NextAuth from 'next-auth'
 import GoogleProvider from 'next-auth/providers/google'
-import { MongoDBAdapter } from '@next-auth/mongodb-adapter'
-import clientPromise from '@/lib/mongodb'
 import { isAdminEmail } from '@/lib/admin'
 
+// Sessions are signed, encrypted cookies (JWT) and are not stored in MongoDB.
+// Access is decided by ADMIN_EMAILS on every request, so stored accounts added
+// nothing but a second database driver and two extra queries per API call.
 export const authOptions = {
+  secret: process.env.NEXTAUTH_SECRET,
   providers: [
     GoogleProvider({
       clientId: process.env.GOOGLE_ID,
       clientSecret: process.env.GOOGLE_SECRET
     }),
   ],
-  adapter: MongoDBAdapter(clientPromise),
+  session: {
+    strategy: 'jwt',
+    maxAge: 7 * 24 * 60 * 60,
+  },
   callbacks: {
-    // Refuses anyone outside ADMIN_EMAILS before an account or session is created.
-    async signIn({ user }) {
-      return isAdminEmail(user?.email)
+    async signIn({ user, profile }) {
+      return profile?.email_verified === true && isAdminEmail(user?.email)
     },
-    // Sessions created before ADMIN_EMAILS was set (or before an address was
-    // removed from it) still exist in the database. Flagging them lets the UI
-    // lock those users out instead of showing a panel whose API calls all fail.
+    // Lets the UI lock out someone removed from ADMIN_EMAILS while signed in.
     async session({ session }) {
       if (session?.user) {
         session.user.isAdmin = isAdminEmail(session.user.email)
@@ -28,8 +30,8 @@ export const authOptions = {
     },
   },
   pages: {
-    // Send refused sign-ins back to the app's own login screen, which explains
-    // the AccessDenied error in Uzbek, rather than NextAuth's default page.
+    // The app's own login screen explains errors in Uzbek.
+    signIn: '/',
     error: '/',
   },
 }
